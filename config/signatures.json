@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "profiles": [
+    {
+      "name": "Cube World Beta/Steam 2019 x64",
+      "sha256": "A3BBCB65D5AF5CEC2131C82977BEBBB9629E861B4132C4B53A75F07F1896F2F7",
+      "image_name": "cubeworld.exe",
+      "game_pointer": {
+        "pattern": "48 8B 0D ?? ?? ?? ?? 0F B6 D3 E8 ?? ?? ?? ?? 33 C0 48 8B 5C 24 30",
+        "displacement_offset": 3,
+        "instruction_length": 7,
+        "expected_rva": "0x551A80"
+      },
+      "patches": {
+        "equip_anything": {
+          "pattern": "48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 C0 00 00 00 0F B6 01 4C 8B C9 3C 02 0F 84 ?? ?? ?? ??",
+          "offset": -7,
+          "original": "48 81 EC D8 00 00 00",
+          "patched": "B0 01 C3 90 90 90 90"
+        },
+        "unrestricted_region_spawns": {
+          "pattern": "83 F8 02 74 0D 83 F8 07 74 08 85 C0 0F ?? 79 FF FF FF",
+          "offset": 13,
+          "original": "85",
+          "patched": "80"
+        }
+      }
+    }
+  ]
+}
