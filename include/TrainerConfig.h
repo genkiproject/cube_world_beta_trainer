@@ -29,6 +29,7 @@ struct TrainerConfig {
     bool killAura = false;
     bool freezeTime = false;
     bool syncEquipmentRegion = false;
+    bool syncSpecialItemRegion = false;
     bool equipAnythingPatch = false;
     bool regionSpawnPatch = false;
     float healthValue = 1000.0f;

@@ -5,6 +5,7 @@
 #include <Windows.h>
 #include <TlHelp32.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -45,6 +46,9 @@ public:
     [[nodiscard]] bool readable(std::uint64_t address, std::size_t size = 1) const;
     [[nodiscard]] std::optional<std::uint64_t> remoteMalloc(std::size_t size) const;
     bool remoteFree(std::uint64_t address) const;
+    [[nodiscard]] std::optional<std::uint64_t> remoteCallFourArguments(
+        std::uint64_t function,
+        const std::array<std::uint64_t, 4>& arguments) const;
 
     template <typename T>
     [[nodiscard]] std::optional<T> read(std::uint64_t address) const {
@@ -67,10 +71,6 @@ private:
     static std::optional<ModuleInfo> findMainModule(DWORD processId, const std::wstring& processName);
     [[nodiscard]] std::optional<std::uint64_t> remoteModuleBase(
         const std::wstring& moduleName) const;
-    [[nodiscard]] std::optional<std::uint64_t> remoteCallOneArgument(
-        std::uint64_t function,
-        std::uint64_t argument) const;
-
     Logger& logger_;
     HANDLE process_{};
     DWORD processId_{};

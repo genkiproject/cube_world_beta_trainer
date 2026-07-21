@@ -10,14 +10,37 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <set>
 #include <sstream>
+#include <tuple>
+#include <unordered_set>
 
 namespace cw {
 namespace {
 
 constexpr std::string_view kGamePointerPattern =
     "48 8B 0D ?? ?? ?? ?? 0F B6 D3 E8 ?? ?? ?? ?? 33 C0 48 8B 5C 24 30";
+constexpr std::string_view kAppearanceGeneratorPattern =
+    "40 55 57 48 8D AC 24 C8 DC FF FF B8 38 24 00 00 E8 ?? ?? ?? ?? "
+    "48 2B E0 44 0F 29 9C 24 B0 23 00 00";
+constexpr std::string_view kRegionResolverPattern =
+    "40 53 55 56 57 41 54 41 56 41 57 48 83 EC 40 48 8B 05 ?? ?? ?? ?? "
+    "48 33 C4 48 89 44 24 38 41 8B F9 41 8B F0 48 8B DA 48 8B E9";
 constexpr float kMillisecondsPerDay = 86'400'000.0f;
+
+const char* specialLocationName(std::int32_t markerType) {
+    switch (markerType) {
+    case 1: return "口哨 / 长笛类特殊物品";
+    case 2: return "缰绳";
+    case 8: return "滑翔翼";
+    case 9: return "船";
+    case 10: return "寻宝精灵";
+    case 11: return "精灵铃";
+    case 12: return "神圣竖琴 / 神殿特殊物品";
+    case 14: return "攀爬钉";
+    default: return nullptr;
+    }
+}
 
 std::string narrow(const std::wstring& value) {
     if (value.empty()) {
@@ -227,6 +250,7 @@ void TrainerEngine::detach() {
     inventory_.clear();
     equipment_.clear();
     appearanceSources_.clear();
+    specialLocations_.clear();
     virtualTimeInitialized_ = false;
     logger_.info("已与游戏进程分离。");
 }
@@ -241,6 +265,8 @@ bool TrainerEngine::rescan() {
     }
     patches_.reset();
     pointers_ = {};
+    appearanceSources_.clear();
+    specialLocations_.clear();
     if (!resolvePointers()) {
         return false;
     }
@@ -269,9 +295,33 @@ bool TrainerEngine::resolvePointers() {
         return false;
     }
 
+    const auto appearanceGenerator = scanner.scan(kAppearanceGeneratorPattern);
+    if (appearanceGenerator &&
+        *appearanceGenerator ==
+            memory_.mainModule().base + layout::kExpectedAppearanceGeneratorRva) {
+        pointers_.appearanceGenerator = *appearanceGenerator;
+    } else {
+        logger_.warn("Beta 外观生成器特征码未通过 RVA 双重校验；种族外观重建将被禁用。");
+    }
+
+    const auto regionResolver = scanner.scan(kRegionResolverPattern);
+    if (regionResolver &&
+        *regionResolver ==
+            memory_.mainModule().base + layout::kExpectedRegionResolverRva) {
+        pointers_.regionResolver = *regionResolver;
+    } else {
+        logger_.warn("Beta 坐标区域解析器特征码未通过 RVA 双重校验；特殊地标扫描将被禁用。");
+    }
+
     std::ostringstream stream;
     stream << "版本签名验证通过，Game* 存储地址: 0x" << std::hex << *storage;
     logger_.info(stream.str());
+    if (pointers_.appearanceGenerator != 0) {
+        logger_.info("Beta 外观生成器签名验证通过。");
+    }
+    if (pointers_.regionResolver != 0) {
+        logger_.info("Beta 坐标区域解析器签名验证通过。");
+    }
     patches_.resolveDefaults();
     return true;
 }
@@ -368,6 +418,10 @@ void TrainerEngine::update(float deltaSeconds) {
         memory_.detach();
         pointers_ = {};
         player_ = {};
+        inventory_.clear();
+        equipment_.clear();
+        appearanceSources_.clear();
+        specialLocations_.clear();
         logger_.warn("游戏进程已退出，等待自动重新附加。");
     }
 
@@ -434,9 +488,15 @@ void TrainerEngine::applyContinuousFeatures(float deltaSeconds) {
     }
 
     regionSyncTimer_ += deltaSeconds;
-    if (config_.syncEquipmentRegion && regionSyncTimer_ >= 0.50f) {
+    if ((config_.syncEquipmentRegion || config_.syncSpecialItemRegion) &&
+        regionSyncTimer_ >= 0.50f) {
         regionSyncTimer_ = 0.0f;
-        syncEquipmentRegions();
+        if (config_.syncEquipmentRegion) {
+            syncEquipmentRegions();
+        }
+        if (config_.syncSpecialItemRegion) {
+            syncSpecialItemRegions();
+        }
     }
 }
 
@@ -539,6 +599,248 @@ bool TrainerEngine::refreshAppearanceSources() {
         "已读取 " + std::to_string(appearanceSources_.size()) +
         " 个附近实体的 Beta 外观模板。");
     return true;
+}
+
+bool TrainerEngine::refreshSpecialLocations() {
+    specialLocations_.clear();
+    lastError_.clear();
+    if (!refreshPlayer()) {
+        setError("请先进入角色，再扫描当前区域的特殊物品。");
+        return false;
+    }
+    if (pointers_.regionResolver == 0) {
+        setError("当前可执行文件的 Beta 坐标区域解析器未通过签名校验。");
+        return false;
+    }
+
+    const auto worldMap = memory_.read<std::uint64_t>(
+        pointers_.game + layout::kGameWorldMap);
+    if (!worldMap || !plausiblePointer(memory_, *worldMap, 0x1F0)) {
+        setError("WorldMap 尚不可读取；请打开一次游戏地图后重试。");
+        return false;
+    }
+
+    struct RawLocation {
+        std::int32_t type{};
+        std::int32_t x{};
+        std::int32_t y{};
+        std::int32_t z{};
+    };
+    std::vector<RawLocation> candidates;
+    constexpr std::size_t kMaximumMapTiles = 16'384;
+    constexpr std::size_t kMaximumLocationsPerTile = 4'096;
+
+    {
+        // WorldMap is maintained by a dedicated game thread. Freeze the target
+        // briefly while copying its MSVC tree/list nodes so no iterator can be
+        // invalidated halfway through an external read.
+        ScopedTargetThreadSuspension suspension(memory_.processId());
+        const auto tree = memory_.read<layout::RemoteTree>(
+            *worldMap + layout::kWorldMapTileCache);
+        if (!tree ||
+            !plausiblePointer(memory_, tree->head, 0x20) ||
+            tree->size > kMaximumMapTiles) {
+            setError("WorldMap 瓦片缓存校验失败；请关闭并重新打开地图后重试。");
+            return false;
+        }
+        if (tree->size == 0) {
+            setError("地图瓦片缓存为空；请在游戏中打开一次地图并等待地标显示。");
+            return false;
+        }
+
+        const auto root = memory_.read<std::uint64_t>(tree->head + 0x08);
+        if (!root) {
+            setError("无法读取 WorldMap 瓦片树根节点。");
+            return false;
+        }
+
+        std::vector<std::uint64_t> pending{*root};
+        std::unordered_set<std::uint64_t> visitedNodes;
+        std::unordered_set<std::uint64_t> visitedTiles;
+        std::set<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t>>
+            uniqueLocations;
+
+        while (!pending.empty() && visitedNodes.size() <= tree->size) {
+            const auto node = pending.back();
+            pending.pop_back();
+            if (!plausiblePointer(memory_, node, 0x38) ||
+                !visitedNodes.insert(node).second) {
+                continue;
+            }
+            const auto isNil = memory_.read<std::uint8_t>(node + 0x19);
+            if (!isNil || *isNil != 0) {
+                continue;
+            }
+
+            const auto left = memory_.read<std::uint64_t>(node);
+            const auto right = memory_.read<std::uint64_t>(node + 0x10);
+            if (left) pending.push_back(*left);
+            if (right) pending.push_back(*right);
+
+            const auto tile = memory_.read<std::uint64_t>(
+                node + layout::kMapTreeNodeValue);
+            if (!tile ||
+                !plausiblePointer(memory_, *tile, 0x50) ||
+                !visitedTiles.insert(*tile).second) {
+                continue;
+            }
+            const auto list = memory_.read<layout::RemoteList>(
+                *tile + layout::kMapTileSpecialLocations);
+            if (!list ||
+                !plausiblePointer(memory_, list->head, 0x10) ||
+                list->size > kMaximumLocationsPerTile) {
+                continue;
+            }
+
+            auto locationNode = memory_.read<std::uint64_t>(list->head);
+            std::size_t count = 0;
+            while (locationNode &&
+                   *locationNode != list->head &&
+                   count < list->size) {
+                if (!plausiblePointer(memory_, *locationNode, 0x48)) {
+                    break;
+                }
+                const auto type = memory_.read<std::int32_t>(
+                    *locationNode + layout::kMapLocationType);
+                const auto x = memory_.read<std::int32_t>(
+                    *locationNode + layout::kMapLocationX);
+                const auto y = memory_.read<std::int32_t>(
+                    *locationNode + layout::kMapLocationY);
+                const auto z = memory_.read<std::int32_t>(
+                    *locationNode + layout::kMapLocationZ);
+                if (type && x && y && z && specialLocationName(*type) != nullptr &&
+                    std::abs(static_cast<std::int64_t>(*x)) <= 1'000'000'000LL &&
+                    std::abs(static_cast<std::int64_t>(*y)) <= 1'000'000'000LL &&
+                    std::abs(static_cast<std::int64_t>(*z)) <= 10'000'000LL &&
+                    uniqueLocations.emplace(*type, *x, *y, *z).second) {
+                    candidates.push_back({*type, *x, *y, *z});
+                }
+                locationNode = memory_.read<std::uint64_t>(*locationNode);
+                ++count;
+            }
+        }
+    }
+
+    if (candidates.empty()) {
+        setError(
+            "当前地图缓存里没有特殊物品地标；请打开地图、等待图标加载后再扫描。");
+        return false;
+    }
+
+    // Region resolution is an intentional game-code call per marker. Keep a
+    // strict upper bound for heavily explored saves and prioritize locations
+    // closest to the player, which are the only plausible current-land hits.
+    std::sort(
+        candidates.begin(),
+        candidates.end(),
+        [&](const RawLocation& left, const RawLocation& right) {
+            const double leftX = static_cast<double>(left.x) - player_.blockX;
+            const double leftY = static_cast<double>(left.y) - player_.blockY;
+            const double rightX = static_cast<double>(right.x) - player_.blockX;
+            const double rightY = static_cast<double>(right.y) - player_.blockY;
+            return leftX * leftX + leftY * leftY <
+                   rightX * rightX + rightY * rightY;
+        });
+    constexpr std::size_t kMaximumRegionResolutions = 512;
+    if (candidates.size() > kMaximumRegionResolutions) {
+        logger_.warn(
+            "地图缓存中的特殊地标过多，本次只精确解析距玩家最近的 512 个。");
+        candidates.resize(kMaximumRegionResolutions);
+    }
+
+    // The map cache may contain previously viewed lands. Resolve every copied
+    // marker through the game's own Beta coordinate-to-land routine and keep
+    // only markers whose exact region equals Creature::current_region.
+    const auto regionOutput = memory_.remoteMalloc(sizeof(layout::Vec2i));
+    if (!regionOutput) {
+        setError("无法为当前区域精确匹配分配游戏进程临时缓冲区。");
+        return false;
+    }
+    std::size_t resolvedCount = 0;
+    for (const auto& candidate : candidates) {
+        constexpr layout::Vec2i sentinel{
+            std::numeric_limits<std::int32_t>::max(),
+            std::numeric_limits<std::int32_t>::max()};
+        if (!memory_.write(*regionOutput, sentinel)) {
+            continue;
+        }
+        const auto callResult = memory_.remoteCallFourArguments(
+            pointers_.regionResolver,
+            {
+                pointers_.world,
+                *regionOutput,
+                static_cast<std::uint64_t>(
+                    static_cast<std::int64_t>(candidate.x)),
+                static_cast<std::uint64_t>(
+                    static_cast<std::int64_t>(candidate.y))
+            });
+        const auto region = memory_.read<layout::Vec2i>(*regionOutput);
+        if (!callResult || !region ||
+            region->x == sentinel.x || region->y == sentinel.y) {
+            continue;
+        }
+        ++resolvedCount;
+        if (region->x != player_.region.x || region->y != player_.region.y) {
+            continue;
+        }
+        const double dx = static_cast<double>(candidate.x) - player_.blockX;
+        const double dy = static_cast<double>(candidate.y) - player_.blockY;
+        specialLocations_.push_back({
+            candidate.type,
+            specialLocationName(candidate.type),
+            *region,
+            candidate.x,
+            candidate.y,
+            candidate.z,
+            std::sqrt(dx * dx + dy * dy)
+        });
+    }
+    if (!memory_.remoteFree(*regionOutput)) {
+        logger_.warn("特殊物品扫描临时缓冲区释放失败；该小块将在游戏退出时回收。");
+    }
+
+    if (resolvedCount == 0) {
+        setError("坐标区域解析调用没有返回有效结果；已取消显示，避免跨区域误传送。");
+        return false;
+    }
+    std::sort(
+        specialLocations_.begin(),
+        specialLocations_.end(),
+        [](const SpecialLocation& left, const SpecialLocation& right) {
+            return left.distanceBlocks < right.distanceBlocks;
+        });
+    if (specialLocations_.empty()) {
+        setError(
+            "缓存中有其他区域的地标，但当前区域尚未缓存特殊物品；"
+            "请把地图移回玩家位置并等待图标出现。");
+        return false;
+    }
+
+    lastError_.clear();
+    logger_.info(
+        "已在当前精确区域匹配到 " +
+        std::to_string(specialLocations_.size()) + " 个特殊物品地标。");
+    return true;
+}
+
+bool TrainerEngine::teleportToSpecialLocation(std::size_t index) {
+    if (index >= specialLocations_.size()) {
+        setError("请选择一个有效的特殊物品地标。");
+        return false;
+    }
+    const auto& location = specialLocations_[index];
+    if (!refreshPlayer() ||
+        location.region.x != player_.region.x ||
+        location.region.y != player_.region.y) {
+        setError("玩家已离开扫描时的区域；请重新扫描，已取消旧坐标传送。");
+        return false;
+    }
+    // Keep a small horizontal/vertical offset so the player is not placed
+    // inside the landmark mesh. The actual item remains generated by the game.
+    return teleportBlocks(
+        static_cast<double>(location.blockX) + 2.0,
+        static_cast<double>(location.blockY) + 2.0,
+        static_cast<double>(location.blockZ) + 4.0);
 }
 
 void TrainerEngine::applyCreatureFeatures() {
@@ -804,6 +1106,22 @@ void TrainerEngine::syncEquipmentRegions() {
     }
 }
 
+void TrainerEngine::syncSpecialItemRegions() {
+    if (!player_.valid || !refreshInventory()) {
+        return;
+    }
+    for (const auto& slot : inventory_) {
+        if (slot.stack.item.category != 24) {
+            continue;
+        }
+        const auto address =
+            slot.address +
+            offsetof(layout::ItemStackRaw, item) +
+            offsetof(layout::ItemRaw, region);
+        memory_.write(address, player_.region);
+    }
+}
+
 bool TrainerEngine::setHealth(float value) {
     return refreshPointerChain() &&
            memory_.write(pointers_.player + layout::kCreatureHealth, value);
@@ -869,12 +1187,61 @@ bool TrainerEngine::setPlayerRace(std::uint32_t race) {
         setError("种族 ID 无效；安全编辑范围为 0~255。");
         return false;
     }
-    if (!memory_.write(pointers_.player + layout::kCreatureRace, race)) {
+    if (pointers_.appearanceGenerator == 0) {
+        setError("Beta 外观生成器没有通过 AOB 与 RVA 双重校验，已禁止种族写入。");
+        return false;
+    }
+
+    const auto raceAddress = pointers_.player + layout::kCreatureRace;
+    const auto appearanceAddress =
+        pointers_.player + layout::kCreatureAppearance;
+    const auto originalRace = memory_.read<std::uint32_t>(raceAddress);
+    const auto originalAppearance =
+        memory_.read<layout::AppearanceRaw>(appearanceAddress);
+    if (!originalRace || !originalAppearance ||
+        !plausibleAppearance(*originalAppearance)) {
+        setError("写入前无法读取玩家种族或 Beta Appearance 数据。");
+        return false;
+    }
+    if (!memory_.write(raceAddress, race)) {
         setError("玩家种族写入失败。");
         return false;
     }
-    logger_.info("玩家种族已设为 ID " + std::to_string(race) + "。");
-    refreshPlayer();
+
+    // Merely changing Creature::race leaves the old mesh in Appearance. Call
+    // the exact Beta generator verified at RVA 0x53E80 so body, head, hair and
+    // race-owned attachments are rebuilt together.
+    const auto generated = memory_.remoteCallFourArguments(
+        pointers_.appearanceGenerator,
+        {raceAddress, appearanceAddress, 0, 0});
+    const auto raceReadback = memory_.read<std::uint32_t>(raceAddress);
+    const auto appearanceReadback =
+        memory_.read<layout::AppearanceRaw>(appearanceAddress);
+    const bool appearanceChanged =
+        appearanceReadback &&
+        std::memcmp(
+            &*originalAppearance,
+            &*appearanceReadback,
+            sizeof(layout::AppearanceRaw)) != 0;
+    if (!generated ||
+        !raceReadback || *raceReadback != race ||
+        !appearanceReadback || !plausibleAppearance(*appearanceReadback) ||
+        (race != *originalRace && !appearanceChanged)) {
+        memory_.write(raceAddress, *originalRace);
+        memory_.write(appearanceAddress, *originalAppearance);
+        setError("种族外观重建没有通过回读校验，原种族与外观已回滚。");
+        refreshPlayer();
+        return false;
+    }
+
+    lastError_.clear();
+    logger_.info(
+        "玩家种族已设为 ID " + std::to_string(race) +
+        "，Beta 外观模型已由游戏生成器重建。");
+    if (!refreshPlayer()) {
+        setError("种族已写入，但刷新玩家快照失败，请手动重扫。");
+        return false;
+    }
     return true;
 }
 

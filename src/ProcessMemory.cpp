@@ -299,9 +299,9 @@ std::optional<std::uint64_t> ProcessMemory::remoteModuleBase(
     return result;
 }
 
-std::optional<std::uint64_t> ProcessMemory::remoteCallOneArgument(
+std::optional<std::uint64_t> ProcessMemory::remoteCallFourArguments(
     std::uint64_t function,
-    std::uint64_t argument) const {
+    const std::array<std::uint64_t, 4>& arguments) const {
     if (!process_ || !function) {
         return std::nullopt;
     }
@@ -323,8 +323,9 @@ std::optional<std::uint64_t> ProcessMemory::remoteCallOneArgument(
     const auto remoteBase = reinterpret_cast<std::uint64_t>(remotePage);
     const auto resultAddress = remoteBase + kResultOffset;
 
-    // Windows x64 thunk:
-    //   sub rsp, 28h; mov rcx, argument; mov rax, function; call rax
+    // Windows x64 thunk. RCX/RDX/R8/R9 carry the first four arguments:
+    //   sub rsp, 28h; mov rcx, a0; mov rdx, a1; mov r8, a2; mov r9, a3
+    //   mov rax, function; call rax
     //   mov [resultAddress], rax; add rsp, 28h; xor eax, eax; ret
     std::vector<std::byte> thunk{
         std::byte{0x48}, std::byte{0x83}, std::byte{0xEC}, std::byte{0x28},
@@ -334,7 +335,16 @@ std::optional<std::uint64_t> ProcessMemory::remoteCallOneArgument(
         const auto* bytes = reinterpret_cast<const std::byte*>(&value);
         thunk.insert(thunk.end(), bytes, bytes + sizeof(value));
     };
-    appendU64(argument);
+    appendU64(arguments[0]);
+    thunk.push_back(std::byte{0x48});
+    thunk.push_back(std::byte{0xBA});
+    appendU64(arguments[1]);
+    thunk.push_back(std::byte{0x49});
+    thunk.push_back(std::byte{0xB8});
+    appendU64(arguments[2]);
+    thunk.push_back(std::byte{0x49});
+    thunk.push_back(std::byte{0xB9});
+    appendU64(arguments[3]);
     thunk.push_back(std::byte{0x48});
     thunk.push_back(std::byte{0xB8});
     appendU64(function);
@@ -433,7 +443,9 @@ std::optional<std::uint64_t> ProcessMemory::remoteMalloc(std::size_t size) const
     const auto offset =
         reinterpret_cast<std::uint64_t>(localMalloc) -
         reinterpret_cast<std::uint64_t>(localUcrt);
-    const auto result = remoteCallOneArgument(*remoteUcrt + offset, size);
+    const auto result = remoteCallFourArguments(
+        *remoteUcrt + offset,
+        {static_cast<std::uint64_t>(size), 0, 0, 0});
     if (!result || *result == 0) {
         logger_.error("游戏进程中的 ucrtbase!malloc 返回空指针。");
         return std::nullopt;
@@ -460,7 +472,10 @@ bool ProcessMemory::remoteFree(std::uint64_t address) const {
     const auto offset =
         reinterpret_cast<std::uint64_t>(localFree) -
         reinterpret_cast<std::uint64_t>(localUcrt);
-    return remoteCallOneArgument(*remoteUcrt + offset, address).has_value();
+    return remoteCallFourArguments(
+               *remoteUcrt + offset,
+               {address, 0, 0, 0})
+        .has_value();
 }
 
 std::vector<std::byte> ProcessMemory::readBytes(std::uint64_t address, std::size_t size) const {

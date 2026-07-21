@@ -726,8 +726,15 @@ void AppUI::renderAppearance(TrainerEngine& engine) {
         editRace_ = std::clamp(editRace_, 0, 255);
     }
     if (ImGui::Button("应用种族", ImVec2(230.0f, 0.0f))) {
-        engine.setPlayerRace(static_cast<std::uint32_t>(
+        const bool applied = engine.setPlayerRace(static_cast<std::uint32_t>(
             std::clamp(editRace_, 0, 255)));
+        identityActionSucceeded_ = applied;
+        if (applied) {
+            loadAppearanceEditor(engine, false);
+            identityActionMessage_ = "种族与对应的 Beta 外观模型已重建。";
+        } else {
+            identityActionMessage_ = "种族应用失败：" + engine.lastError();
+        }
     }
     ImGui::TextColored(
         kMuted,
@@ -737,6 +744,12 @@ void AppUI::renderAppearance(TrainerEngine& engine) {
     ImGui::TextWrapped(
         "标准列表来自 Beta/Release 种族编号。高级 ID 主要供实体种族实验，"
         "部分编号没有玩家动画或素材，切换前建议保存并保留右侧外观基线。");
+    if (!identityActionMessage_.empty()) {
+        ImGui::TextColored(
+            identityActionSucceeded_ ? kGood : kBad,
+            "%s",
+            identityActionMessage_.c_str());
+    }
 
     ImGui::Spacing();
     ImGui::SeparatorText("外观保护");
@@ -988,7 +1001,79 @@ std::optional<layout::ItemRaw> AppUI::selectedRawItem(
 }
 
 void AppUI::renderItems(TrainerEngine& engine) {
-    sectionTitle("物品数据库与背包", "中文搜索、分类筛选、详情预览，并写入现有槽位或安全追加。");
+    sectionTitle("物品数据库与背包", "特殊物品优先定位真实地标获取；普通物品可写入现有槽位或安全追加。");
+
+    if (ImGui::CollapsingHeader(
+            "当前区域特殊物品定位",
+            ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::TextWrapped(
+            "从 Beta 世界地图缓存读取真实地标，再使用游戏自己的区域解析器"
+            "精确过滤。如果列表为空，请先在游戏中打开一次地图并等待图标加载。");
+        if (ImGui::Button("扫描当前区域", ImVec2(170.0f, 34.0f))) {
+            const bool scanned = engine.refreshSpecialLocations();
+            selectedSpecialLocation_.reset();
+            lastActionSucceeded_ = scanned;
+            lastActionMessage_ = scanned
+                ? "已按玩家当前区域精确匹配特殊物品地标。"
+                : "扫描失败：" + engine.lastError();
+        }
+        ImGui::SameLine();
+        checkboxWithHelp(
+            "特殊物品区域自动同步",
+            &engine.config().syncSpecialItemRegion,
+            "每 500ms 只把背包中 category=24 的特殊物品 region 同步为玩家当前区域。");
+
+        const auto& locations = engine.specialLocations();
+        if (!locations.empty() && ImGui::BeginTable(
+                "##special_locations",
+                4,
+                ImGuiTableFlags_Borders |
+                    ImGuiTableFlags_RowBg |
+                    ImGuiTableFlags_ScrollY,
+                ImVec2(0.0f, 175.0f))) {
+            ImGui::TableSetupColumn("特殊物品地标", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("距离", ImGuiTableColumnFlags_WidthFixed, 95.0f);
+            ImGui::TableSetupColumn("方块坐标", ImGuiTableColumnFlags_WidthFixed, 230.0f);
+            ImGui::TableSetupColumn("操作", ImGuiTableColumnFlags_WidthFixed, 105.0f);
+            ImGui::TableHeadersRow();
+            for (std::size_t index = 0; index < locations.size(); ++index) {
+                const auto& location = locations[index];
+                ImGui::PushID(static_cast<int>(index));
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextUnformatted(location.name.c_str());
+                ImGui::TableSetColumnIndex(1);
+                ImGui::Text("%.0f 格", location.distanceBlocks);
+                ImGui::TableSetColumnIndex(2);
+                ImGui::Text(
+                    "%d, %d, %d",
+                    location.blockX,
+                    location.blockY,
+                    location.blockZ);
+                ImGui::TableSetColumnIndex(3);
+                if (ImGui::Button("传送到附近")) {
+                    selectedSpecialLocation_ = index;
+                    const std::string description =
+                        "传送到「" + location.name +
+                        "」附近，由游戏正常加载并领取特殊物品";
+                    openPending(
+                        engine,
+                        PendingAction::TeleportSpecial,
+                        description.c_str());
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        if (!lastActionMessage_.empty()) {
+            ImGui::TextColored(
+                lastActionSucceeded_ ? kGood : kBad,
+                "%s",
+                lastActionMessage_.c_str());
+        }
+        ImGui::Separator();
+    }
+
     ImGui::SetNextItemWidth(320);
     ImGui::InputTextWithHint("##item_search", "搜索中文名、英文名或说明", search_.data(), search_.size());
     ImGui::SameLine();
@@ -1056,6 +1141,14 @@ void AppUI::renderItems(TrainerEngine& engine) {
                 record.category, record.id, record.material);
     if (!record.note.empty()) {
         ImGui::TextWrapped("说明：%s", record.note.c_str());
+    }
+    if (record.category == 24) {
+        ImGui::TextColored(
+            kWarn,
+            "特殊物品直接写入背包不会补全世界解锁状态，可能无法正常使用。");
+        ImGui::TextWrapped(
+            "建议使用页面上方的「扫描当前区域」传送到真实地点领取；"
+            "区域自动同步适用于已正常获取的特殊物品。");
     }
     if (!record.spawnable) {
         ImGui::Spacing();
@@ -1326,6 +1419,10 @@ void AppUI::renderFeatures(TrainerEngine& engine) {
         "装备区域自动同步",
         &engine.config().syncEquipmentRegion,
         "每 500ms 将所有装备的 region 改为玩家当前区域。");
+    checkboxWithHelp(
+        "特殊物品区域自动同步",
+        &engine.config().syncSpecialItemRegion,
+        "每 500ms 只同步背包中 category=24 的特殊物品。");
     ImGui::Spacing();
     ImGui::TextColored(kMuted, "资源目标值");
     ImGui::SetNextItemWidth(180);
@@ -1519,6 +1616,14 @@ void AppUI::executePending(TrainerEngine& engine) {
     case PendingAction::Teleport:
         success = engine.teleportBlocks(teleportX_, teleportY_, teleportZ_);
         successMessage = "传送坐标已写入。";
+        break;
+    case PendingAction::TeleportSpecial:
+        if (selectedSpecialLocation_) {
+            success = engine.teleportToSpecialLocation(*selectedSpecialLocation_);
+            successMessage = "已传送到特殊物品地标附近。";
+        } else {
+            invalidMessage = "请先扫描并选择一个特殊物品地标。";
+        }
         break;
     case PendingAction::None:
         break;

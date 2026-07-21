@@ -34,7 +34,8 @@ private:
         OverwriteInventory,
         AppendInventory,
         WriteEquipment,
-        Teleport
+        Teleport,
+        TeleportSpecial
     };
 
     void renderSidebar(TrainerEngine& engine);
@@ -74,6 +75,8 @@ private:
     std::string pendingDescription_;
     std::string lastActionMessage_;
     bool lastActionSucceeded_{};
+    std::string identityActionMessage_;
+    bool identityActionSucceeded_{};
     bool requestConfirmationPopup_{};
     bool initialized_{};
     bool editorInitialized_{};
@@ -88,6 +91,7 @@ private:
     ItemGroup itemGroup_{ItemGroup::All};
     std::optional<std::size_t> selectedItem_;
     std::optional<std::size_t> selectedInventory_;
+    std::optional<std::size_t> selectedSpecialLocation_;
     std::size_t selectedEquipment_{};
     int itemQuantity_{1};
     // User-facing star count. Cube World stores rarity as stars - 1.
