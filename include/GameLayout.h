@@ -9,6 +9,7 @@ namespace cw::layout {
 inline constexpr std::uint64_t kExpectedGamePointerRva = 0x551A80;
 
 inline constexpr std::uint64_t kGameWorld = 0x008;
+inline constexpr std::uint64_t kGameWorldMap = 0x010;
 // In the 2019 Beta build the authoritative single-player world is embedded in
 // Game::host. Host has an 8-byte vtable before its World member.
 inline constexpr std::uint64_t kGameHost = 0x6E8;
@@ -17,6 +18,21 @@ inline constexpr std::uint64_t kWorldDay = 0x008;
 inline constexpr std::uint64_t kWorldTime = 0x00C;
 inline constexpr std::uint64_t kWorldCreatures = 0x040;
 inline constexpr std::uint64_t kWorldLocalCreature = 0x448;
+
+// WorldMap owns an MSVC std::map cache at +0x188. Each cached map tile has
+// three std::list members; the second list contains map landmarks, including
+// the special-item icons rendered by the 2019 Beta map.
+inline constexpr std::uint64_t kWorldMapTileCache = 0x188;
+inline constexpr std::uint64_t kMapTileSpecialLocations = 0x038;
+inline constexpr std::uint64_t kMapTreeNodeKey = 0x020;
+inline constexpr std::uint64_t kMapTreeNodeValue = 0x030;
+inline constexpr std::uint64_t kMapLocationX = 0x014;
+inline constexpr std::uint64_t kMapLocationY = 0x018;
+inline constexpr std::uint64_t kMapLocationZ = 0x01C;
+inline constexpr std::uint64_t kMapLocationType = 0x020;
+
+inline constexpr std::uint64_t kExpectedAppearanceGeneratorRva = 0x053E80;
+inline constexpr std::uint64_t kExpectedRegionResolverRva = 0x2ADA20;
 
 inline constexpr std::uint64_t kCreaturePosition = 0x010;
 inline constexpr std::uint64_t kCreatureHostility = 0x060;
@@ -78,6 +94,11 @@ struct RemoteVector {
 };
 
 struct RemoteList {
+    std::uint64_t head{};
+    std::uint64_t size{};
+};
+
+struct RemoteTree {
     std::uint64_t head{};
     std::uint64_t size{};
 };
@@ -153,6 +174,8 @@ static_assert(sizeof(SpiritRaw) == 0x4);
 static_assert(sizeof(ItemRaw) == 0xA0);
 static_assert(sizeof(ItemStackRaw) == 0xA4);
 static_assert(sizeof(RemoteVector) == 0x18);
+static_assert(sizeof(RemoteList) == 0x10);
+static_assert(sizeof(RemoteTree) == 0x10);
 static_assert(sizeof(AppearanceRaw) == 0xB0);
 static_assert(offsetof(AppearanceRaw, headModel) == 0x18);
 static_assert(offsetof(AppearanceRaw, chestPosition) == 0x68);

@@ -43,8 +43,20 @@ struct PointerSnapshot {
     std::uint64_t game{};
     std::uint64_t world{};
     std::uint64_t player{};
+    std::uint64_t appearanceGenerator{};
+    std::uint64_t regionResolver{};
     bool signatureVerified{};
     std::string profileName;
+};
+
+struct SpecialLocation {
+    std::int32_t markerType{};
+    std::string name;
+    layout::Vec2i region{};
+    std::int32_t blockX{};
+    std::int32_t blockY{};
+    std::int32_t blockZ{};
+    double distanceBlocks{};
 };
 
 struct InventorySlot {
@@ -91,6 +103,9 @@ public:
     [[nodiscard]] const std::vector<AppearanceSource>& appearanceSources() const {
         return appearanceSources_;
     }
+    [[nodiscard]] const std::vector<SpecialLocation>& specialLocations() const {
+        return specialLocations_;
+    }
     [[nodiscard]] const std::string& lastError() const { return lastError_; }
     [[nodiscard]] const ProcessMemory& memory() const { return memory_; }
     [[nodiscard]] PatchManager& patches() { return patches_; }
@@ -117,6 +132,8 @@ public:
     bool readPlayerAppearance(layout::AppearanceRaw& output);
     bool writePlayerAppearance(const layout::AppearanceRaw& value);
     bool refreshAppearanceSources();
+    bool refreshSpecialLocations();
+    bool teleportToSpecialLocation(std::size_t index);
     bool setWorldTime(float milliseconds);
     bool teleportBlocks(double x, double y, double z);
     bool nudgeBlocks(double dx, double dy, double dz);
@@ -143,6 +160,7 @@ private:
     void applyCreatureFeatures();
     void replenishAmmo();
     void syncEquipmentRegions();
+    void syncSpecialItemRegions();
     void processHotkeys();
     bool hotkeyPressed(int virtualKey);
     void setError(std::string error);
@@ -158,6 +176,7 @@ private:
     std::vector<InventorySlot> inventory_;
     std::vector<EquipmentSlot> equipment_;
     std::vector<AppearanceSource> appearanceSources_;
+    std::vector<SpecialLocation> specialLocations_;
     std::string lastError_;
     std::unordered_map<int, bool> hotkeyState_;
     float autoAttachTimer_{};

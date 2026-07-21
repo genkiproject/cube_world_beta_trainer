@@ -1,6 +1,7 @@
 #include "TrainerEngine.h"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <string_view>
@@ -62,10 +63,16 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     const std::uint32_t validationRace = originalRace == 2 ? 3 : 2;
+    cw::layout::AppearanceRaw generatedRaceAppearance{};
     if (!engine.setPlayerRace(validationRace) ||
-        engine.player().race != validationRace) {
+        engine.player().race != validationRace ||
+        !engine.readPlayerAppearance(generatedRaceAppearance) ||
+        std::memcmp(
+            &originalAppearance,
+            &generatedRaceAppearance,
+            sizeof(originalAppearance)) == 0) {
         restoreIdentityAndAppearance();
-        std::cerr << "race_roundtrip_failed\n";
+        std::cerr << "race_or_appearance_rebuild_failed\n";
         return 11;
     }
 
@@ -125,6 +132,8 @@ int wmain(int argc, wchar_t** argv) {
         std::cerr << "append_writeback_not_found\n";
         return 6;
     }
+    const auto generatedTab = generated->tab;
+    const auto generatedSlot = generated->index;
 
     constexpr std::size_t kLeftWeaponSlot = 6;
     const auto originalEquipment = engine.equipment().at(kLeftWeaponSlot).item;
@@ -144,19 +153,91 @@ int wmain(int argc, wchar_t** argv) {
         return 8;
     }
 
+    bool specialRegionSyncTested = false;
+    bool specialRegionSyncPassed = true;
+    if (const auto special = std::find_if(
+            engine.inventory().begin(),
+            engine.inventory().end(),
+            [](const cw::InventorySlot& slot) {
+                return slot.stack.item.category == 24;
+            });
+        special != engine.inventory().end()) {
+        specialRegionSyncTested = true;
+        const auto visibleIndex = static_cast<std::size_t>(
+            std::distance(engine.inventory().begin(), special));
+        const auto originalStack = special->stack;
+        auto wrongRegionItem = originalStack.item;
+        wrongRegionItem.region.x += 12345;
+        wrongRegionItem.region.y -= 12345;
+        const bool originalSyncSetting = engine.config().syncSpecialItemRegion;
+        specialRegionSyncPassed =
+            engine.writeInventorySlot(
+                visibleIndex,
+                wrongRegionItem,
+                originalStack.quantity);
+        engine.config().syncSpecialItemRegion = true;
+        engine.update(0.60f);
+        specialRegionSyncPassed =
+            specialRegionSyncPassed &&
+            engine.refreshInventory() &&
+            visibleIndex < engine.inventory().size() &&
+            engine.inventory()[visibleIndex].stack.item.region.x ==
+                engine.player().region.x &&
+            engine.inventory()[visibleIndex].stack.item.region.y ==
+                engine.player().region.y;
+        const bool specialRestored = engine.writeInventorySlot(
+            visibleIndex,
+            originalStack.item,
+            originalStack.quantity);
+        engine.config().syncSpecialItemRegion = originalSyncSetting;
+        if (!specialRegionSyncPassed || !specialRestored) {
+            std::cerr << "special_region_sync_or_restore_failed\n";
+            return 14;
+        }
+    }
+
+    const bool specialScanSucceeded = engine.refreshSpecialLocations();
+    const auto specialLocationCount = engine.specialLocations().size();
+    bool specialTeleportPassed = false;
+    if (specialScanSucceeded && !engine.specialLocations().empty()) {
+        const auto originalX = engine.player().blockX;
+        const auto originalY = engine.player().blockY;
+        const auto originalZ = engine.player().blockZ;
+        const auto location = engine.specialLocations().front();
+        const bool teleported = engine.teleportToSpecialLocation(0);
+        const bool arrived =
+            teleported &&
+            engine.player().blockX == static_cast<double>(location.blockX) + 2.0 &&
+            engine.player().blockY == static_cast<double>(location.blockY) + 2.0 &&
+            engine.player().blockZ == static_cast<double>(location.blockZ) + 4.0;
+        const bool positionRestored =
+            engine.teleportBlocks(originalX, originalY, originalZ);
+        specialTeleportPassed = arrived && positionRestored;
+        if (!specialTeleportPassed) {
+            std::cerr << "special_teleport_or_position_restore_failed\n";
+            return 15;
+        }
+    }
+
     std::cout
         << "ok"
         << " inventory_before=" << inventoryBefore
         << " inventory_after=" << engine.inventory().size()
-        << " generated_tab=" << generated->tab
-        << " generated_slot=" << generated->index
-        << " category=" << static_cast<int>(generated->stack.item.category)
-        << " id=" << generated->stack.item.id
-        << " rarity=" << static_cast<int>(generated->stack.item.rarity)
-        << " material=" << static_cast<int>(generated->stack.item.material)
+        << " generated_tab=" << generatedTab
+        << " generated_slot=" << generatedSlot
+        << " category=3"
+        << " id=5"
+        << " rarity=4"
+        << " material=" << static_cast<int>(longsword.material)
         << " identity_roundtrip=1"
+        << " race_appearance_rebuilt=1"
         << " appearance_roundtrip=1"
         << " appearance_sources=" << appearanceSourceCount
+        << " special_scan=" << (specialScanSucceeded ? 1 : 0)
+        << " special_locations=" << specialLocationCount
+        << " special_teleport=" << (specialTeleportPassed ? 1 : 0)
+        << " special_region_sync="
+        << (specialRegionSyncTested && specialRegionSyncPassed ? 1 : 0)
         << " equipment_roundtrip=1\n";
     engine.detach();
     return 0;

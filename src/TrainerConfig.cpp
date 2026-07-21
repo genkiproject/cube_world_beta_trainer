@@ -43,6 +43,7 @@ bool TrainerConfig::load(const std::filesystem::path& file, std::string& error) 
         readIfPresent(root, "kill_aura", killAura);
         readIfPresent(root, "freeze_time", freezeTime);
         readIfPresent(root, "sync_equipment_region", syncEquipmentRegion);
+        readIfPresent(root, "sync_special_item_region", syncSpecialItemRegion);
         readIfPresent(root, "equip_anything_patch", equipAnythingPatch);
         readIfPresent(root, "region_spawn_patch", regionSpawnPatch);
         readIfPresent(root, "health_value", healthValue);
@@ -90,7 +91,7 @@ bool TrainerConfig::save(const std::filesystem::path& file, std::string& error) 
         std::error_code directoryError;
         std::filesystem::create_directories(file.parent_path(), directoryError);
         json root{
-            {"schema", 2},
+            {"schema", 3},
             {"game_directory", gameDirectory},
             {"auto_attach", autoAttach},
             {"confirmation", confirmation},
@@ -103,6 +104,7 @@ bool TrainerConfig::save(const std::filesystem::path& file, std::string& error) 
             {"kill_aura", killAura},
             {"freeze_time", freezeTime},
             {"sync_equipment_region", syncEquipmentRegion},
+            {"sync_special_item_region", syncSpecialItemRegion},
             {"equip_anything_patch", equipAnythingPatch},
             {"region_spawn_patch", regionSpawnPatch},
             {"health_value", healthValue},
