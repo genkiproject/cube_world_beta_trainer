@@ -30,6 +30,23 @@ int wmain(int argc, wchar_t** argv) {
         return 3;
     }
 
+    if (!engine.applyNoRSkillCooldown(true) ||
+        !engine.patches().enabled("no_r_skill_cooldown") ||
+        !engine.applyNoRSkillCooldown(false) ||
+        engine.patches().enabled("no_r_skill_cooldown")) {
+        std::cerr << "r_skill_cooldown_patch_roundtrip_failed\n";
+        return 16;
+    }
+    if (!engine.applyFreeCrafting(true) ||
+        !engine.patches().enabled("craft_without_material_check") ||
+        !engine.patches().enabled("craft_without_material_consumption") ||
+        !engine.applyFreeCrafting(false) ||
+        engine.patches().enabled("craft_without_material_check") ||
+        engine.patches().enabled("craft_without_material_consumption")) {
+        std::cerr << "free_crafting_patch_roundtrip_failed\n";
+        return 17;
+    }
+
     const auto originalClass = engine.player().classType;
     const auto originalSpecialization = engine.player().specialization;
     const auto originalRace = engine.player().race;
@@ -198,6 +215,20 @@ int wmain(int argc, wchar_t** argv) {
 
     const bool specialScanSucceeded = engine.refreshSpecialLocations();
     const auto specialLocationCount = engine.specialLocations().size();
+    const bool specialTypesValid =
+        !specialScanSucceeded ||
+        std::all_of(
+            engine.specialLocations().begin(),
+            engine.specialLocations().end(),
+            [](const cw::SpecialLocation& location) {
+                return location.markerType >= 6 &&
+                       location.markerType <= 13 &&
+                       !location.name.empty();
+            });
+    if (!specialTypesValid) {
+        std::cerr << "special_location_type_mapping_failed\n";
+        return 18;
+    }
     bool specialTeleportPassed = false;
     if (specialScanSucceeded && !engine.specialLocations().empty()) {
         const auto originalX = engine.player().blockX;
@@ -233,7 +264,10 @@ int wmain(int argc, wchar_t** argv) {
         << " race_appearance_rebuilt=1"
         << " appearance_roundtrip=1"
         << " appearance_sources=" << appearanceSourceCount
+        << " r_skill_cooldown_patch_roundtrip=1"
+        << " free_crafting_patch_roundtrip=1"
         << " special_scan=" << (specialScanSucceeded ? 1 : 0)
+        << " special_type_mapping=" << (specialTypesValid ? 1 : 0)
         << " special_locations=" << specialLocationCount
         << " special_teleport=" << (specialTeleportPassed ? 1 : 0)
         << " special_region_sync="

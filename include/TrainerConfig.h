@@ -10,6 +10,8 @@ struct HotkeyConfig {
     int attach{};
     int godMode{};
     int infiniteStamina{};
+    int noRSkillCooldown{};
+    int freeCrafting{};
     int freezeTime{};
     int peaceful{};
     int killAura{};
@@ -32,6 +34,8 @@ struct TrainerConfig {
     bool syncSpecialItemRegion = false;
     bool equipAnythingPatch = false;
     bool regionSpawnPatch = false;
+    bool noRSkillCooldownPatch = false;
+    bool freeCraftingPatch = false;
     float healthValue = 1000.0f;
     float manaValue = 1.0f;
     float staminaValue = 1.0f;

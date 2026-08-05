@@ -33,6 +33,24 @@
           "offset": 13,
           "original": "85",
           "patched": "80"
+        },
+        "no_r_skill_cooldown": {
+          "pattern": "83 C2 EA 83 FA 7F 0F 87 ?? ?? ?? ?? 48 63 C2 4C 8D 05 ?? ?? ?? ??",
+          "offset": 0,
+          "original": "83 C2 EA 83 FA 7F",
+          "patched": "31 C0 C3 90 90 90"
+        },
+        "craft_without_material_check": {
+          "pattern": "0F 28 05 ?? ?? ?? ?? 0F 11 85 A8 01 00 00 44 3B FF 7D 13 C6 44 24 4C 01",
+          "offset": 17,
+          "original": "7D",
+          "patched": "EB"
+        },
+        "craft_without_material_consumption": {
+          "pattern": "4C 8B B7 88 21 00 00 4C 89 74 24 50 48 8B B7 80 21 00 00 49 3B F6 0F 84 ?? ?? ?? ?? 49 B9 AB AA AA AA AA AA AA 2A",
+          "offset": 0,
+          "original": "4C 8B B7 88 21 00 00",
+          "patched": "E9 12 02 00 00 90 90"
         }
       }
     }

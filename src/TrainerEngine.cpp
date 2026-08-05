@@ -30,14 +30,16 @@ constexpr float kMillisecondsPerDay = 86'400'000.0f;
 
 const char* specialLocationName(std::int32_t markerType) {
     switch (markerType) {
-    case 1: return "口哨 / 长笛类特殊物品";
-    case 2: return "缰绳";
-    case 8: return "滑翔翼";
-    case 9: return "船";
-    case 10: return "寻宝精灵";
-    case 11: return "精灵铃";
-    case 12: return "神圣竖琴 / 神殿特殊物品";
-    case 14: return "攀爬钉";
+    // These values are the Beta map's secondary/overlay icon switch, not
+    // ItemRaw::id and not the base landmark type at node payload +0x10.
+    case 6: return "滑翔翼";
+    case 7: return "船";
+    case 8: return "攀爬钉";
+    case 9: return "缰绳";
+    case 10: return "神圣竖琴";
+    case 11: return "口哨 / 长笛类特殊物品";
+    case 12: return "精灵铃";
+    case 13: return "寻宝精灵";
     default: return nullptr;
     }
 }
@@ -230,12 +232,7 @@ bool TrainerEngine::attach(bool reportMissingProcess) {
     refreshInventory();
     refreshEquipment();
 
-    if (config_.equipAnythingPatch) {
-        applyEquipAnything(true);
-    }
-    if (config_.regionSpawnPatch) {
-        applyRegionSpawnPatch(true);
-    }
+    applyConfiguredPatches();
     return true;
 }
 
@@ -270,7 +267,11 @@ bool TrainerEngine::rescan() {
     if (!resolvePointers()) {
         return false;
     }
-    return refreshPointerChain();
+    if (!refreshPointerChain()) {
+        return false;
+    }
+    applyConfiguredPatches();
+    return true;
 }
 
 bool TrainerEngine::resolvePointers() {
@@ -616,12 +617,14 @@ bool TrainerEngine::refreshSpecialLocations() {
     const auto worldMap = memory_.read<std::uint64_t>(
         pointers_.game + layout::kGameWorldMap);
     if (!worldMap || !plausiblePointer(memory_, *worldMap, 0x1F0)) {
-        setError("WorldMap 尚不可读取；请打开一次游戏地图后重试。");
+        setError(
+            "WorldMap 尚不可读取；这与 NPC 揭示状态无关，请打开一次地图以生成当前瓦片。");
         return false;
     }
 
     struct RawLocation {
-        std::int32_t type{};
+        std::int32_t landmarkType{};
+        std::int32_t specialType{};
         std::int32_t x{};
         std::int32_t y{};
         std::int32_t z{};
@@ -644,7 +647,8 @@ bool TrainerEngine::refreshSpecialLocations() {
             return false;
         }
         if (tree->size == 0) {
-            setError("地图瓦片缓存为空；请在游戏中打开一次地图并等待地标显示。");
+            setError(
+                "地图瓦片缓存为空；无需询问 NPC，请打开地图并在玩家附近停留片刻。");
             return false;
         }
 
@@ -657,7 +661,12 @@ bool TrainerEngine::refreshSpecialLocations() {
         std::vector<std::uint64_t> pending{*root};
         std::unordered_set<std::uint64_t> visitedNodes;
         std::unordered_set<std::uint64_t> visitedTiles;
-        std::set<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t>>
+        std::set<std::tuple<
+            std::int32_t,
+            std::int32_t,
+            std::int32_t,
+            std::int32_t,
+            std::int32_t>>
             uniqueLocations;
 
         while (!pending.empty() && visitedNodes.size() <= tree->size) {
@@ -700,20 +709,33 @@ bool TrainerEngine::refreshSpecialLocations() {
                 if (!plausiblePointer(memory_, *locationNode, 0x48)) {
                     break;
                 }
-                const auto type = memory_.read<std::int32_t>(
-                    *locationNode + layout::kMapLocationType);
+                const auto landmarkType = memory_.read<std::int32_t>(
+                    *locationNode + layout::kMapLocationLandmarkType);
+                const auto specialType = memory_.read<std::int32_t>(
+                    *locationNode + layout::kMapLocationSpecialType);
                 const auto x = memory_.read<std::int32_t>(
                     *locationNode + layout::kMapLocationX);
                 const auto y = memory_.read<std::int32_t>(
                     *locationNode + layout::kMapLocationY);
                 const auto z = memory_.read<std::int32_t>(
                     *locationNode + layout::kMapLocationZ);
-                if (type && x && y && z && specialLocationName(*type) != nullptr &&
+                if (landmarkType && specialType && x && y && z &&
+                    specialLocationName(*specialType) != nullptr &&
                     std::abs(static_cast<std::int64_t>(*x)) <= 1'000'000'000LL &&
                     std::abs(static_cast<std::int64_t>(*y)) <= 1'000'000'000LL &&
                     std::abs(static_cast<std::int64_t>(*z)) <= 10'000'000LL &&
-                    uniqueLocations.emplace(*type, *x, *y, *z).second) {
-                    candidates.push_back({*type, *x, *y, *z});
+                    uniqueLocations.emplace(
+                        *landmarkType,
+                        *specialType,
+                        *x,
+                        *y,
+                        *z).second) {
+                    candidates.push_back({
+                        *landmarkType,
+                        *specialType,
+                        *x,
+                        *y,
+                        *z});
                 }
                 locationNode = memory_.read<std::uint64_t>(*locationNode);
                 ++count;
@@ -723,7 +745,8 @@ bool TrainerEngine::refreshSpecialLocations() {
 
     if (candidates.empty()) {
         setError(
-            "当前地图缓存里没有特殊物品地标；请打开地图、等待图标加载后再扫描。");
+            "已直接检查原始地标记录，但当前已生成瓦片中没有特殊物品；"
+            "无需询问 NPC，可打开地图并在玩家附近停留片刻后重试。");
         return false;
     }
 
@@ -786,8 +809,9 @@ bool TrainerEngine::refreshSpecialLocations() {
         const double dx = static_cast<double>(candidate.x) - player_.blockX;
         const double dy = static_cast<double>(candidate.y) - player_.blockY;
         specialLocations_.push_back({
-            candidate.type,
-            specialLocationName(candidate.type),
+            candidate.landmarkType,
+            candidate.specialType,
+            specialLocationName(candidate.specialType),
             *region,
             candidate.x,
             candidate.y,
@@ -812,13 +836,13 @@ bool TrainerEngine::refreshSpecialLocations() {
     if (specialLocations_.empty()) {
         setError(
             "缓存中有其他区域的地标，但当前区域尚未缓存特殊物品；"
-            "请把地图移回玩家位置并等待图标出现。");
+            "无需询问 NPC，请把地图移回玩家位置并等待当前瓦片生成。");
         return false;
     }
 
     lastError_.clear();
     logger_.info(
-        "已在当前精确区域匹配到 " +
+        "已从不依赖 NPC 揭示状态的 Beta 原始地标记录中，在当前精确区域匹配到 " +
         std::to_string(specialLocations_.size()) + " 个特殊物品地标。");
     return true;
 }
@@ -1413,6 +1437,72 @@ bool TrainerEngine::applyRegionSpawnPatch(bool enabled) {
     return true;
 }
 
+bool TrainerEngine::applyNoRSkillCooldown(bool enabled) {
+    if (!patches_.setEnabled("no_r_skill_cooldown", enabled)) {
+        config_.noRSkillCooldownPatch =
+            patches_.enabled("no_r_skill_cooldown");
+        return false;
+    }
+    config_.noRSkillCooldownPatch = enabled;
+    return true;
+}
+
+bool TrainerEngine::applyFreeCrafting(bool enabled) {
+    constexpr const char* kCheckPatch = "craft_without_material_check";
+    constexpr const char* kConsumptionPatch =
+        "craft_without_material_consumption";
+
+    if (enabled) {
+        if (!patches_.setEnabled(kCheckPatch, true)) {
+            config_.freeCraftingPatch =
+                patches_.enabled(kCheckPatch) &&
+                patches_.enabled(kConsumptionPatch);
+            return false;
+        }
+        if (!patches_.setEnabled(kConsumptionPatch, true)) {
+            patches_.setEnabled(kCheckPatch, false);
+            config_.freeCraftingPatch = false;
+            setError(
+                "制作材料扣除补丁未能安全启用；材料检查补丁已回滚。");
+            return false;
+        }
+    } else {
+        if (!patches_.setEnabled(kConsumptionPatch, false)) {
+            config_.freeCraftingPatch =
+                patches_.enabled(kCheckPatch) &&
+                patches_.enabled(kConsumptionPatch);
+            return false;
+        }
+        if (!patches_.setEnabled(kCheckPatch, false)) {
+            // Keep the pair in its previous all-enabled state if the second
+            // restore unexpectedly fails, rather than leave a half patch.
+            patches_.setEnabled(kConsumptionPatch, true);
+            config_.freeCraftingPatch =
+                patches_.enabled(kCheckPatch) &&
+                patches_.enabled(kConsumptionPatch);
+            setError(
+                "制作材料检查补丁未能安全还原；已尝试恢复到完整启用状态。");
+            return false;
+        }
+    }
+    config_.freeCraftingPatch = enabled;
+    return true;
+}
+
+void TrainerEngine::applyConfiguredPatches() {
+    if (!memory_.attached()) {
+        return;
+    }
+    const bool equipAnything = config_.equipAnythingPatch;
+    const bool regionSpawns = config_.regionSpawnPatch;
+    const bool noRSkillCooldown = config_.noRSkillCooldownPatch;
+    const bool freeCrafting = config_.freeCraftingPatch;
+    applyEquipAnything(equipAnything);
+    applyRegionSpawnPatch(regionSpawns);
+    applyNoRSkillCooldown(noRSkillCooldown);
+    applyFreeCrafting(freeCrafting);
+}
+
 bool TrainerEngine::saveConfig() {
     std::string error;
     if (!config_.save(configFile(), error)) {
@@ -1431,8 +1521,7 @@ bool TrainerEngine::loadConfig() {
     }
     logger_.info("配置已加载。");
     if (memory_.attached()) {
-        applyEquipAnything(config_.equipAnythingPatch);
-        applyRegionSpawnPatch(config_.regionSpawnPatch);
+        applyConfiguredPatches();
     }
     return true;
 }
@@ -1485,10 +1574,12 @@ void TrainerEngine::setHotkeyCaptureActive(bool active) {
     hotkeyCaptureActive_ = active;
     hotkeyState_.clear();
     if (!active) {
-        const std::array<int, 7> bindings{
+        const std::array<int, 9> bindings{
             config_.hotkeys.attach,
             config_.hotkeys.godMode,
             config_.hotkeys.infiniteStamina,
+            config_.hotkeys.noRSkillCooldown,
+            config_.hotkeys.freeCrafting,
             config_.hotkeys.freezeTime,
             config_.hotkeys.peaceful,
             config_.hotkeys.killAura,
@@ -1518,6 +1609,12 @@ void TrainerEngine::processHotkeys() {
     }
     if (hotkeyPressed(config_.hotkeys.infiniteStamina)) {
         config_.infiniteStamina = !config_.infiniteStamina;
+    }
+    if (hotkeyPressed(config_.hotkeys.noRSkillCooldown)) {
+        applyNoRSkillCooldown(!config_.noRSkillCooldownPatch);
+    }
+    if (hotkeyPressed(config_.hotkeys.freeCrafting)) {
+        applyFreeCrafting(!config_.freeCraftingPatch);
     }
     if (hotkeyPressed(config_.hotkeys.freezeTime)) {
         config_.freezeTime = !config_.freezeTime;

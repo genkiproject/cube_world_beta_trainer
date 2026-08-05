@@ -243,7 +243,8 @@ void ItemDatabase::buildKnownItems() {
     }
 
     static constexpr NamedId specials[] = {
-        {1, "滑翔翼", "Glider"}, {2, "船", "Boat"}, {3, "缰绳", "Reins"},
+        {0, "攀爬钉", "Climbing Spikes"}, {1, "滑翔翼", "Glider"},
+        {2, "船", "Boat"}, {3, "缰绳", "Reins"},
         {4, "魔法长笛", "Magic Flute"}, {5, "神圣竖琴", "Divine Harp"},
         {6, "小提琴", "Fiddle"}, {7, "天空口哨", "Sky Whistle"},
         {8, "精灵铃", "Spirit Bell"}, {9, "寻宝精灵", "Treasure Spirit"},
@@ -312,7 +313,7 @@ bool ItemDatabase::loadCache(const std::filesystem::path& file) {
         }
         json root;
         input >> root;
-        if (root.value("schema", 0) != 1 || !root.contains("records")) {
+        if (root.value("schema", 0) != 2 || !root.contains("records")) {
             return false;
         }
         records_.clear();
@@ -349,7 +350,7 @@ bool ItemDatabase::saveCache(const std::filesystem::path& file) const {
             });
         }
         std::ofstream output(file, std::ios::binary | std::ios::trunc);
-        output << json{{"schema", 1}, {"records", std::move(items)}}.dump(2);
+        output << json{{"schema", 2}, {"records", std::move(items)}}.dump(2);
         return static_cast<bool>(output);
     } catch (...) {
         return false;

@@ -31,6 +31,29 @@ PatchManager::PatchManager(ProcessMemory& memory, Logger& logger)
         bytes({0x85}),
         bytes({0x80})
     });
+    patches_.push_back({
+        "no_r_skill_cooldown",
+        "83 C2 EA 83 FA 7F 0F 87 ?? ?? ?? ?? 48 63 C2 4C 8D 05 ?? ?? ?? ??",
+        0,
+        bytes({0x83, 0xC2, 0xEA, 0x83, 0xFA, 0x7F}),
+        bytes({0x31, 0xC0, 0xC3, 0x90, 0x90, 0x90})
+    });
+    patches_.push_back({
+        "craft_without_material_check",
+        "0F 28 05 ?? ?? ?? ?? 0F 11 85 A8 01 00 00 44 3B FF "
+        "7D 13 C6 44 24 4C 01",
+        17,
+        bytes({0x7D}),
+        bytes({0xEB})
+    });
+    patches_.push_back({
+        "craft_without_material_consumption",
+        "4C 8B B7 88 21 00 00 4C 89 74 24 50 48 8B B7 80 21 00 00 "
+        "49 3B F6 0F 84 ?? ?? ?? ?? 49 B9 AB AA AA AA AA AA AA 2A",
+        0,
+        bytes({0x4C, 0x8B, 0xB7, 0x88, 0x21, 0x00, 0x00}),
+        bytes({0xE9, 0x12, 0x02, 0x00, 0x00, 0x90, 0x90})
+    });
 }
 
 void PatchManager::reset() {

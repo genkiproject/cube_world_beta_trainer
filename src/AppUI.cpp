@@ -1007,14 +1007,15 @@ void AppUI::renderItems(TrainerEngine& engine) {
             "当前区域特殊物品定位",
             ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::TextWrapped(
-            "从 Beta 世界地图缓存读取真实地标，再使用游戏自己的区域解析器"
-            "精确过滤。如果列表为空，请先在游戏中打开一次地图并等待图标加载。");
+            "直接读取 Beta 世界生成的原始地标记录，不依赖玩家是否询问过 NPC；"
+            "再使用游戏自己的区域解析器精确过滤当前 land。若地图瓦片尚未生成，"
+            "请打开地图并在玩家附近停留片刻。");
         if (ImGui::Button("扫描当前区域", ImVec2(170.0f, 34.0f))) {
             const bool scanned = engine.refreshSpecialLocations();
             selectedSpecialLocation_.reset();
             lastActionSucceeded_ = scanned;
             lastActionMessage_ = scanned
-                ? "已按玩家当前区域精确匹配特殊物品地标。"
+                ? "已绕过 NPC 揭示状态，按 Beta 特殊图标类型精确匹配当前区域。"
                 : "扫描失败：" + engine.lastError();
         }
         ImGui::SameLine();
@@ -1042,6 +1043,13 @@ void AppUI::renderItems(TrainerEngine& engine) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
                 ImGui::TextUnformatted(location.name.c_str());
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(
+                        "Beta 原始类型：地标 %d / 特殊图标 %d\n"
+                        "名称来自特殊图标类型，不再由地标类型猜测。",
+                        location.landmarkType,
+                        location.markerType);
+                }
                 ImGui::TableSetColumnIndex(1);
                 ImGui::Text("%.0f 格", location.distanceBlocks);
                 ImGui::TableSetColumnIndex(2);
@@ -1415,6 +1423,21 @@ void AppUI::renderFeatures(TrainerEngine& engine) {
         "无限弹药/消耗品",
         &engine.config().infiniteAmmo,
         "把箭矢、箭袋与消耗品堆叠数量补到 99。");
+    bool noRSkillCooldown = engine.config().noRSkillCooldownPatch;
+    if (checkboxWithHelp(
+            "R 技能无冷却",
+            &noRSkillCooldown,
+            "将 Beta 的终极技能冷却查询安全短路为 0；分离进程时自动恢复。")) {
+        engine.applyNoRSkillCooldown(noRSkillCooldown);
+    }
+    bool freeCrafting = engine.config().freeCraftingPatch;
+    if (checkboxWithHelp(
+            "制作不消耗材料（零材料可制作）",
+            &freeCrafting,
+            "同时绕过配方材料数量检查，并跳过制作完成时的材料扣除；"
+            "两处补丁会成对启用或回滚。")) {
+        engine.applyFreeCrafting(freeCrafting);
+    }
     checkboxWithHelp(
         "装备区域自动同步",
         &engine.config().syncEquipmentRegion,
@@ -1486,6 +1509,14 @@ void AppUI::renderSettings(TrainerEngine& engine) {
     hotkeyBindingRow(engine, "附加/分离", engine.config().hotkeys.attach);
     hotkeyBindingRow(engine, "无敌", engine.config().hotkeys.godMode);
     hotkeyBindingRow(engine, "无限耐力", engine.config().hotkeys.infiniteStamina);
+    hotkeyBindingRow(
+        engine,
+        "R 技能无冷却",
+        engine.config().hotkeys.noRSkillCooldown);
+    hotkeyBindingRow(
+        engine,
+        "制作不消耗材料",
+        engine.config().hotkeys.freeCrafting);
     hotkeyBindingRow(engine, "固定时间", engine.config().hotkeys.freezeTime);
     hotkeyBindingRow(engine, "和平模式", engine.config().hotkeys.peaceful);
     hotkeyBindingRow(engine, "杀戮光环", engine.config().hotkeys.killAura);

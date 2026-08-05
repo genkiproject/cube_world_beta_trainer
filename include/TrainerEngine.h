@@ -50,6 +50,7 @@ struct PointerSnapshot {
 };
 
 struct SpecialLocation {
+    std::int32_t landmarkType{};
     std::int32_t markerType{};
     std::string name;
     layout::Vec2i region{};
@@ -142,6 +143,8 @@ public:
 
     bool applyEquipAnything(bool enabled);
     bool applyRegionSpawnPatch(bool enabled);
+    bool applyNoRSkillCooldown(bool enabled);
+    bool applyFreeCrafting(bool enabled);
     bool saveConfig();
     bool loadConfig();
     bool rebuildItemDatabase();
@@ -154,6 +157,7 @@ public:
 private:
     bool resolvePointers();
     bool refreshPointerChain();
+    void applyConfiguredPatches();
     bool refreshPlayer();
     std::vector<std::uint64_t> enumerateCreatures(std::size_t maximum = 2048) const;
     void applyContinuousFeatures(float deltaSeconds);
