@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CubeWorldBetaTrainer VERSION 0.1.0 LANGUAGES CXX)
+project(CubeWorldBetaTrainer VERSION 0.2.0 LANGUAGES CXX)
 
 option(CUBEWORLD_BUILD_LIVE_VALIDATION "Build the opt-in live memory validation tool" OFF)
 

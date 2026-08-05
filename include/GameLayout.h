@@ -26,10 +26,14 @@ inline constexpr std::uint64_t kWorldMapTileCache = 0x188;
 inline constexpr std::uint64_t kMapTileSpecialLocations = 0x038;
 inline constexpr std::uint64_t kMapTreeNodeKey = 0x020;
 inline constexpr std::uint64_t kMapTreeNodeValue = 0x030;
+// std::list node payload begins at +0x10. The first dword is the base
+// landmark icon; +0x20 is a separate overlay icon used for regional special
+// items. Treating +0x20 as the base type caused valid icons to be mislabeled.
+inline constexpr std::uint64_t kMapLocationLandmarkType = 0x010;
 inline constexpr std::uint64_t kMapLocationX = 0x014;
 inline constexpr std::uint64_t kMapLocationY = 0x018;
 inline constexpr std::uint64_t kMapLocationZ = 0x01C;
-inline constexpr std::uint64_t kMapLocationType = 0x020;
+inline constexpr std::uint64_t kMapLocationSpecialType = 0x020;
 
 inline constexpr std::uint64_t kExpectedAppearanceGeneratorRva = 0x053E80;
 inline constexpr std::uint64_t kExpectedRegionResolverRva = 0x2ADA20;

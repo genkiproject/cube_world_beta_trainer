@@ -46,6 +46,8 @@ bool TrainerConfig::load(const std::filesystem::path& file, std::string& error) 
         readIfPresent(root, "sync_special_item_region", syncSpecialItemRegion);
         readIfPresent(root, "equip_anything_patch", equipAnythingPatch);
         readIfPresent(root, "region_spawn_patch", regionSpawnPatch);
+        readIfPresent(root, "no_r_skill_cooldown_patch", noRSkillCooldownPatch);
+        readIfPresent(root, "free_crafting_patch", freeCraftingPatch);
         readIfPresent(root, "health_value", healthValue);
         readIfPresent(root, "mana_value", manaValue);
         readIfPresent(root, "stamina_value", staminaValue);
@@ -62,6 +64,11 @@ bool TrainerConfig::load(const std::filesystem::path& file, std::string& error) 
             readIfPresent(*hotkeysJson, "attach", hotkeys.attach);
             readIfPresent(*hotkeysJson, "god_mode", hotkeys.godMode);
             readIfPresent(*hotkeysJson, "infinite_stamina", hotkeys.infiniteStamina);
+            readIfPresent(
+                *hotkeysJson,
+                "no_r_skill_cooldown",
+                hotkeys.noRSkillCooldown);
+            readIfPresent(*hotkeysJson, "free_crafting", hotkeys.freeCrafting);
             readIfPresent(*hotkeysJson, "freeze_time", hotkeys.freezeTime);
             readIfPresent(*hotkeysJson, "peaceful", hotkeys.peaceful);
             readIfPresent(*hotkeysJson, "kill_aura", hotkeys.killAura);
@@ -91,7 +98,7 @@ bool TrainerConfig::save(const std::filesystem::path& file, std::string& error) 
         std::error_code directoryError;
         std::filesystem::create_directories(file.parent_path(), directoryError);
         json root{
-            {"schema", 3},
+            {"schema", 4},
             {"game_directory", gameDirectory},
             {"auto_attach", autoAttach},
             {"confirmation", confirmation},
@@ -107,6 +114,8 @@ bool TrainerConfig::save(const std::filesystem::path& file, std::string& error) 
             {"sync_special_item_region", syncSpecialItemRegion},
             {"equip_anything_patch", equipAnythingPatch},
             {"region_spawn_patch", regionSpawnPatch},
+            {"no_r_skill_cooldown_patch", noRSkillCooldownPatch},
+            {"free_crafting_patch", freeCraftingPatch},
             {"health_value", healthValue},
             {"mana_value", manaValue},
             {"stamina_value", staminaValue},
@@ -121,6 +130,8 @@ bool TrainerConfig::save(const std::filesystem::path& file, std::string& error) 
                 {"attach", hotkeys.attach},
                 {"god_mode", hotkeys.godMode},
                 {"infinite_stamina", hotkeys.infiniteStamina},
+                {"no_r_skill_cooldown", hotkeys.noRSkillCooldown},
+                {"free_crafting", hotkeys.freeCrafting},
                 {"freeze_time", hotkeys.freezeTime},
                 {"peaceful", hotkeys.peaceful},
                 {"kill_aura", hotkeys.killAura},
